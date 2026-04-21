@@ -1,21 +1,67 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { ethers } from "ethers";
 import { MultiSigWalletABI } from "./abi/MultiSigWallet";
 import { CONTRACT_ADDRESS } from "./config";
 import Dashboard from "./Dashboard";
 
+// Sepolia chain ID in hex
+const SEPOLIA_CHAIN_ID = "0xaa36a7"; // 11155111
+
 function App() {
   const [account, setAccount] = useState<string>("");
   const [contract, setContract] = useState<ethers.Contract | null>(null);
 
+  // Function to switch to Sepolia
+  const switchToSepolia = async () => {
+    const ethereum = (window as any).ethereum;
+    try {
+      await ethereum.request({
+        method: "wallet_switchEthereumChain",
+        params: [{ chainId: SEPOLIA_CHAIN_ID }],
+      });
+      return true;
+    } catch (error: any) {
+      if (error.code === 4902) {
+        // Add Sepolia if it doesn't exist
+        await ethereum.request({
+          method: "wallet_addEthereumChain",
+          params: [{
+            chainId: SEPOLIA_CHAIN_ID,
+            chainName: "Sepolia",
+            nativeCurrency: { name: "Sepolia ETH", symbol: "ETH", decimals: 18 },
+            rpcUrls: ["https://rpc.sepolia.org"],
+            blockExplorerUrls: ["https://sepolia.etherscan.io"],
+          }],
+        });
+        return true;
+      }
+      return false;
+    }
+  };
+
   const connectWallet = async () => {
-    if (!(window as any).ethereum) {
+    const ethereum = (window as any).ethereum;
+    if (!ethereum) {
       alert("Please install MetaMask");
       return;
     }
 
     try {
-      const provider = new ethers.BrowserProvider((window as any).ethereum);
+      // Check current network
+      const chainId = await ethereum.request({ method: "eth_chainId" });
+      
+      // If not on Sepolia, switch
+      if (chainId !== SEPOLIA_CHAIN_ID) {
+        const switched = await switchToSepolia();
+        if (!switched) {
+          alert("Please switch to Sepolia network manually in MetaMask");
+          return;
+        }
+        // Wait for network switch
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+
+      const provider = new ethers.BrowserProvider(ethereum);
       await provider.send("eth_requestAccounts", []);
       const signer = await provider.getSigner();
       const address = await signer.getAddress();
@@ -30,8 +76,25 @@ function App() {
       setContract(walletContract);
     } catch (err) {
       console.error("Connection failed", err);
+      alert("Connection failed. Make sure you're on Sepolia network.");
     }
   };
+
+  // Listen for network changes
+  useEffect(() => {
+    const ethereum = (window as any).ethereum;
+    if (!ethereum) return;
+
+    const handleChainChanged = () => {
+      window.location.reload();
+    };
+
+    ethereum.on("chainChanged", handleChainChanged);
+
+    return () => {
+      ethereum.removeListener("chainChanged", handleChainChanged);
+    };
+  }, []);
 
   return (
     <div className="min-h-screen bg-black text-white px-6 py-12 font-sans selection:bg-blue-500/30">
